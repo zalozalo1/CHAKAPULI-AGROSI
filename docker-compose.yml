@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: agrosi-postgres
+    container_name: chakapuli-agrosi-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-agrosi}
@@ -21,7 +21,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: agrosi-backend
+    container_name: chakapuli-agrosi-backend
     restart: unless-stopped
     env_file:
       - .env
