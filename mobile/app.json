@@ -17,6 +17,7 @@
         "backgroundColor": "#F6F3E9"
       },
       "permissions": [
+        "android.permission.INTERNET",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
       ],
@@ -29,6 +30,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withCleartextTraffic",
       "expo-asset",
       "expo-font",
       [
