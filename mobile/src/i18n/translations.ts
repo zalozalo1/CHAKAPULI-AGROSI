@@ -401,7 +401,7 @@ const ka: Record<TranslationKey, string> = {
   done: 'მზადაა',
   toTop: 'ზემოთ',
 
-  welcomeTitle: 'მოიყვანე ჭკვიანად,\nმოიმკი მეტი',
+  welcomeTitle: 'მოიყვანე ჭკვიანურად, მოიმკე მეტი',
   welcomeSubtitle: 'ამინდი, რჩევები და AI დახმარება ქართველი ფერმერებისთვის.',
   getStarted: 'დაწყება',
   signIn: 'შესვლა',
