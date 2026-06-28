@@ -86,6 +86,8 @@ interface AppDataContextValue extends AppDataState {
   updateHarvest: (id: string, patch: HarvestPatch) => Promise<void>;
   removeHarvest: (id: string) => Promise<void>;
   addLandByCadastralCode: (cadastralCode: string) => Promise<Land>;
+  previewLandByCoordinates: (longitude: number, latitude: number) => Promise<Land>;
+  addLandByCoordinates: (longitude: number, latitude: number) => Promise<Land>;
   setLands: (lands: Land[]) => Promise<void>;
   updateLand: (id: string, patch: LandPatch) => Promise<void>;
   removeLand: (id: string) => Promise<void>;
@@ -136,6 +138,21 @@ interface BackendLand {
   region_name?: string | null;
   cadastral_code?: string | null;
   source?: string | null;
+  source_id?: string | null;
+  source_url?: string | null;
+  area_hectares?: number | null;
+  notes?: string | null;
+  map_x: number;
+  map_y: number;
+  longitude?: number | null;
+  latitude?: number | null;
+  boundary?: { longitude: number; latitude: number }[] | null;
+}
+
+interface BackendLandCadastralPreview {
+  cadastral_code: string;
+  name: string;
+  region_name?: string | null;
   source_id?: string | null;
   source_url?: string | null;
   area_hectares?: number | null;
@@ -272,6 +289,31 @@ function mapBackendLand(land: BackendLand): Land {
     region: land.region_name ?? undefined,
     cadastralCode: land.cadastral_code ?? undefined,
     source: land.source ?? undefined,
+    sourceId: land.source_id ?? undefined,
+    sourceUrl: land.source_url ?? undefined,
+    area: areaSquareMeters ? formatNumber(areaSquareMeters) : "",
+    notes: cleanBackendLandNotes(land.notes),
+    x: land.map_x,
+    y: land.map_y,
+    longitude: land.longitude ?? undefined,
+    latitude: land.latitude ?? undefined,
+    boundary: land.boundary ?? undefined,
+  };
+}
+
+function mapBackendLandPreview(land: BackendLandCadastralPreview): Land {
+  const areaSquareMeters = normalizeLandAreaSquareMeters({
+    areaHectares: land.area_hectares,
+    boundary: land.boundary,
+    cadastralCode: land.cadastral_code,
+    source: "maps.gov.ge",
+  });
+  return {
+    id: `preview_${land.cadastral_code}_${Date.now()}`,
+    name: land.name,
+    region: land.region_name ?? undefined,
+    cadastralCode: land.cadastral_code,
+    source: "maps.gov.ge",
     sourceId: land.source_id ?? undefined,
     sourceUrl: land.source_url ?? undefined,
     area: areaSquareMeters ? formatNumber(areaSquareMeters) : "",
@@ -1037,6 +1079,44 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [authRequest, useBackend],
   );
 
+  const previewLandByCoordinates = useCallback(
+    async (longitude: number, latitude: number) => {
+      if (!useBackend) {
+        throw new Error("Sign in to identify land by map point.");
+      }
+
+      const preview = await authRequest<BackendLandCadastralPreview>("/lands/cadastral/preview-point", {
+        method: "POST",
+        body: JSON.stringify({ longitude, latitude }),
+      });
+      return mapBackendLandPreview(preview);
+    },
+    [authRequest, useBackend],
+  );
+
+  const addLandByCoordinates = useCallback(
+    async (longitude: number, latitude: number) => {
+      if (!useBackend) {
+        throw new Error("Sign in to add land from the map.");
+      }
+
+      const saved = await authRequest<BackendLand>("/lands/cadastral/point", {
+        method: "POST",
+        body: JSON.stringify({ longitude, latitude }),
+      });
+      const nextLand = mapBackendLand(saved);
+      setState((prev) => ({
+        ...prev,
+        lands: [
+          nextLand,
+          ...prev.lands.filter((land) => land.id !== nextLand.id),
+        ],
+      }));
+      return nextLand;
+    },
+    [authRequest, useBackend],
+  );
+
   const updateLand = useCallback(
     async (id: string, patch: LandPatch) => {
       if (useBackend) {
@@ -1111,6 +1191,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       updateHarvest,
       removeHarvest,
       addLandByCadastralCode,
+      previewLandByCoordinates,
+      addLandByCoordinates,
       setLands,
       updateLand,
       removeLand,
@@ -1130,6 +1212,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       updateHarvest,
       removeHarvest,
       addLandByCadastralCode,
+      previewLandByCoordinates,
+      addLandByCoordinates,
       setLands,
       updateLand,
       removeLand,

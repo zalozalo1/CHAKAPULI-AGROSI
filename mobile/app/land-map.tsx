@@ -17,6 +17,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppData } from "@/context/AppDataContext";
 import { Land } from "@/types";
 import { radius } from "@/theme/themes";
+import { landToLatLon } from "@/utils/mapTiles";
 
 function uid() {
   return `land_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
@@ -43,33 +44,75 @@ export default function LandMap() {
   const { theme } = useTheme();
   const { t } = useLanguage();
   const { user } = useAuth();
-  const { lands, addLandByCadastralCode, setLands } = useAppData();
+  const {
+    lands,
+    addLandByCadastralCode,
+    addLandByCoordinates,
+    previewLandByCoordinates,
+    setLands,
+  } = useAppData();
   const router = useRouter();
 
   const [pins, setPins] = useState<Land[]>(lands);
+  const [pendingPointSaves, setPendingPointSaves] = useState<Record<string, { longitude: number; latitude: number }>>({});
   const [cadastralCode, setCadastralCode] = useState("");
   const [cadastralError, setCadastralError] = useState<string | undefined>();
   const [addingCadastral, setAddingCadastral] = useState(false);
+  const [identifyingPoint, setIdentifyingPoint] = useState(false);
   const [saving, setSaving] = useState(false);
-  const addPin = (x: number, y: number) => {
-    setPins((prev) => [
-      ...prev,
-      {
-        id: uid(),
-        name: `${t("landDefaultName")} ${prev.length + 1}`,
-        region: user?.region,
-        area: "",
-        x,
-        y,
-      },
-    ]);
+  const addManualPin = (x: number, y: number) => {
+    setPins((prev) => {
+      const id = uid();
+      return [
+        ...prev,
+        {
+          id,
+          name: `${t("landDefaultName")} ${prev.length + 1}`,
+          region: user?.region,
+          area: "",
+          x,
+          y,
+        },
+      ];
+    });
+  };
+
+  const addPin = async (x: number, y: number) => {
+    const point = landToLatLon(x, y);
+    setIdentifyingPoint(true);
+    try {
+      const preview = await previewLandByCoordinates(point.lon, point.lat);
+      setPins((prev) => [
+        preview,
+        ...prev.filter(
+          (item) =>
+            item.id !== preview.id &&
+            (!preview.cadastralCode || item.cadastralCode !== preview.cadastralCode),
+        ),
+      ]);
+      setPendingPointSaves((prev) => ({
+        ...prev,
+        [preview.id]: { longitude: point.lon, latitude: point.lat },
+      }));
+    } catch {
+      addManualPin(x, y);
+      Alert.alert(t("selectLandsTitle"), t("cadastralPointNotFound"));
+    } finally {
+      setIdentifyingPoint(false);
+    }
   };
 
   const updatePin = (id: string, patch: Partial<Land>) =>
     setPins((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
-  const removePin = (id: string) =>
+  const removePin = (id: string) => {
     setPins((prev) => prev.filter((p) => p.id !== id));
+    setPendingPointSaves((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
 
   const addByCadastralCode = async () => {
     const normalized = normalizeCadastralCode(cadastralCode);
@@ -98,7 +141,16 @@ export default function LandMap() {
   const save = async () => {
     setSaving(true);
     try {
-      await setLands(pins);
+      const savedPins: Land[] = [];
+      for (const pin of pins) {
+        const pendingPoint = pendingPointSaves[pin.id];
+        if (!pendingPoint) {
+          savedPins.push(pin);
+          continue;
+        }
+        savedPins.push(await addLandByCoordinates(pendingPoint.longitude, pendingPoint.latitude));
+      }
+      await setLands(savedPins);
       router.back();
     } catch (error) {
       Alert.alert(
@@ -152,7 +204,7 @@ export default function LandMap() {
             centerPicker
             addPinLabel={t("dropPinHere")}
             pinSize="large"
-            onAddPin={addPin}
+            onAddPin={(x, y) => void addPin(x, y)}
             onRemovePin={removePin}
           />
         </View>
@@ -223,6 +275,27 @@ export default function LandMap() {
                 </ThemedText>
               </View>
               <View style={styles.rowFields}>
+                {pin.cadastralCode ? (
+                  <View
+                    style={[
+                      styles.cadastralBadge,
+                      { backgroundColor: theme.colors.primarySoft },
+                    ]}
+                  >
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={15}
+                      color={theme.colors.primary}
+                    />
+                    <ThemedText
+                      variant="caption"
+                      color={theme.colors.primary}
+                      weight="800"
+                    >
+                      {t("cadastralPreviewFound")}
+                    </ThemedText>
+                  </View>
+                ) : null}
                 <TextInput
                   value={pin.name}
                   onChangeText={(v) => updatePin(pin.id, { name: v })}
@@ -230,6 +303,11 @@ export default function LandMap() {
                   placeholderTextColor={theme.colors.textFaint}
                   style={[styles.nameInput, { color: theme.colors.text }]}
                 />
+                {pin.cadastralCode ? (
+                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                    {t("cadastralCodeLabel")}: {pin.cadastralCode}
+                  </ThemedText>
+                ) : null}
                 <View
                   style={[
                     styles.areaField,
@@ -286,7 +364,7 @@ export default function LandMap() {
       <Button
         label={t("saveLands")}
         icon="checkmark"
-        loading={saving}
+        loading={saving || identifyingPoint}
         onPress={() => void save()}
         style={styles.saveBtn}
       />
@@ -317,6 +395,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   rowFields: { flex: 1, gap: 8 },
+  cadastralBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
   nameInput: { fontSize: 15, fontWeight: "600", padding: 0 },
   areaField: {
     flexDirection: "row",

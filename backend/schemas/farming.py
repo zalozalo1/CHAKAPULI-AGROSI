@@ -91,6 +91,26 @@ class LandCadastralCreateRequest(BaseModel):
     cadastral_code: str = Field(min_length=4, max_length=80)
 
 
+class LandCadastralPointRequest(BaseModel):
+    longitude: float = Field(ge=-180, le=180)
+    latitude: float = Field(ge=-90, le=90)
+
+
+class LandCadastralPreview(BaseModel):
+    cadastral_code: str
+    name: str
+    region_name: str | None = None
+    source_id: str | None = None
+    source_url: str | None = None
+    area_hectares: float | None = None
+    map_x: float
+    map_y: float
+    longitude: float | None = None
+    latitude: float | None = None
+    boundary: list[GeoPoint] | None = None
+    notes: str | None = None
+
+
 class LandPublic(BaseModel):
     id: str
     name: str
