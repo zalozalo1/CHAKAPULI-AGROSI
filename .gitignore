@@ -1,0 +1,51 @@
+.env
+.env.*
+!.env.example
+
+# Local databases and generated data
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.bak
+*.backup
+
+# Secrets, certificates, and local cloud credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.csr
+*.publishsettings
+id_rsa*
+id_ed25519*
+secrets/
+.azure/
+.aws/
+.gcloud/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# JavaScript / Expo
+node_modules/
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/web-build/
+mobile/.eas/
+
+# Logs and local-only notes
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+STAT_ACCURACY_SOURCES.local.md
