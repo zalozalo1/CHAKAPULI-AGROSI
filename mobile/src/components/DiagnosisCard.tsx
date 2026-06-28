@@ -102,7 +102,7 @@ export function DiagnosisCard({ report, products }: { report: DiagnosisReport; p
           <View style={styles.productsHeader}>
             <Ionicons name="cart-outline" size={16} color={theme.colors.primary} />
             <ThemedText variant="label" color={theme.colors.primary}>
-              Recommended Products
+              {t('recommendedProducts')}
             </ThemedText>
           </View>
           {products!.map((product, idx) => (

@@ -104,7 +104,7 @@ export default function Verify() {
         {t('verifyTitle')}
       </ThemedText>
       <ThemedText variant="body" color={theme.colors.textMuted} style={styles.subtitle}>
-        {t('verifySubtitle')} {params.target ?? 'your inbox'}
+        {t('verifySubtitle')} {params.target ?? t('yourInbox')}
       </ThemedText>
 
       <View style={styles.codeRow}>

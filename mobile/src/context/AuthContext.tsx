@@ -17,7 +17,7 @@ const DEFAULT_ACCOUNT_SETTINGS: AccountSettings = {
   weatherAlerts: true,
   newsUpdates: false,
   themeMode: "light",
-  language: "en",
+  language: "ka",
 };
 
 interface AuthTokens {
@@ -335,7 +335,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name: name || "Farmer",
           email,
           password,
-          preferred_language: "en",
+          preferred_language: "ka",
         }),
       });
     },

@@ -24,7 +24,7 @@ class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    preferred_language: str = Field(default="en", max_length=8)
+    preferred_language: str = Field(default="ka", max_length=8)
 
 
 class VerifyRegistrationRequest(BaseModel):

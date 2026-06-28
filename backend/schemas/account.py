@@ -72,6 +72,6 @@ def account_public_from_user(user: User) -> AccountPublic:
             weather_alerts=settings.weather_alerts if settings else True,
             news_updates=settings.news_updates if settings else False,
             theme_mode=settings.theme_mode if settings and settings.theme_mode in {"light", "dark"} else "light",
-            language=settings.language if settings and settings.language in {"en", "ka"} else "en",
+            language=settings.language if settings and settings.language in {"en", "ka"} else "ka",
         ),
     )
