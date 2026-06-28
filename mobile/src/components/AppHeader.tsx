@@ -52,7 +52,7 @@ export function AppHeader({ title, subtitle, leftContent, showRobot }: AppHeader
     },
     {
       icon: 'language-outline',
-      label: lang === 'en' ? 'ქართული' : 'English',
+      label: lang === 'en' ? t('georgian') : t('english'),
       action: () => {
         const nextLanguage = lang === 'en' ? 'ka' : 'en';
         saveSettings({ language: nextLanguage }, () => setLang(nextLanguage));
