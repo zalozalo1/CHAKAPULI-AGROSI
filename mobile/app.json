@@ -15,7 +15,12 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/logo.png",
         "backgroundColor": "#F6F3E9"
-      }
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.chakapuli.agrosi"
     },
     "web": {
       "bundler": "metro",
@@ -53,6 +58,12 @@
     ],
     "experiments": {
       "tsconfigPaths": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "6f155832-d4f1-4404-a3d4-c3e1bff89be6"
+      }
     }
   }
 }
