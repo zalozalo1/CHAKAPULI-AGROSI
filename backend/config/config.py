@@ -36,6 +36,7 @@ FRONTEND_ORIGINS = [
     for origin in os.getenv("FRONTEND_ORIGINS", "http://localhost:8081,http://localhost:19006").split(",")
     if origin.strip()
 ]
+LOCAL_TIMEZONE = os.getenv("LOCAL_TIMEZONE", "Asia/Tbilisi")
 
 # [ SMTP ] #
 SMTP_HOST = os.getenv("SMTP_HOST")

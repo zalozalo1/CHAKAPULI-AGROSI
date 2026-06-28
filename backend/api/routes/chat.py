@@ -11,7 +11,7 @@ Exposes the AI assistant to the mobile app:
                                               and a (new or existing) plant_specialist session
 
 The send-message endpoint returns text/event-stream with three event types:
-  event: status  data: {"kind": "web_search"|"query", "detail": "..."}
+  event: status  data: {"kind": "web_search"|"query"|"weather"|"environment", "detail": "..."}
   event: token   data: {"text": "<delta>"}
   event: done    data: {"session_id": "..."}
   event: error   data: {"detail": "..."}
@@ -127,6 +127,20 @@ def _chunk_text(text: str, size: int = 4):
             yield chunk
 
 
+def _safe_chat_fallback(user_message: str) -> str:
+    if detect_language(user_message) == "en":
+        return (
+            "I need one more detail to answer precisely: which crop or land are we discussing, "
+            "and what symptom or task are you planning? If you are using a product, follow its "
+            "label for dose, interval, and waiting period."
+        )
+    return (
+        "ზუსტი პასუხისთვის ერთი დეტალი დამიზუსტეთ: რომელ კულტურაზე ან ნაკვეთზე ვსაუბრობთ "
+        "და რა სიმპტომს ან სამუშაოს გეგმავთ? თუ პრეპარატს იყენებთ, დოზა, ინტერვალი და "
+        "ლოდინის პერიოდი აუცილებლად შეამოწმეთ ეტიკეტზე."
+    )
+
+
 @router.post("/sessions", response_model=ChatSessionPublic, status_code=status.HTTP_201_CREATED)
 async def create_session(
     payload: CreateSessionRequest,
@@ -212,7 +226,10 @@ async def send_message(
                 elif kind == "token":
                     yield _sse("token", {"text": data})
                 elif kind == "final":
-                    final_text = coerce_visible_answer(data)
+                    final_text = coerce_visible_answer(data).strip()
+                    if not final_text:
+                        final_text = _safe_chat_fallback(payload.message)
+                        yield _sse("token", {"text": final_text})
                     await add_message_to_session(
                         db,
                         session_id,
