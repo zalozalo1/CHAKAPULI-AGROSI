@@ -512,7 +512,7 @@ const ka: Record<TranslationKey, string> = {
   pushNotifications: 'Push შეტყობინებები',
   weatherAlerts: 'ამინდის გაფრთხილებები',
   newsUpdates: 'სიახლეების განახლებები',
-  english: 'English',
+  english: 'ინგლისური',
   georgian: 'ქართული',
   noSavedNews: 'ჯერ არაფერი შენახულა.',
   noFavoritePlants: 'ჯერ არ გაქვს საყვარელი მცენარეები.',

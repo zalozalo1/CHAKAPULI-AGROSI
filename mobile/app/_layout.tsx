@@ -3,21 +3,19 @@ import { ActivityIndicator, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '@/context/ThemeContext';
-import { LanguageProvider, useLanguage } from '@/context/LanguageContext';
+import { LanguageProvider } from '@/context/LanguageContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AppDataProvider, useAppData } from '@/context/AppDataContext';
 
 function AccountSettingsSync() {
   const { user } = useAuth();
   const { mode, setMode } = useTheme();
-  const { lang, setLang } = useLanguage();
   const { notifications, setNotification } = useAppData();
   const settings = user?.settings;
 
   useEffect(() => {
     if (!settings || user?.isGuest) return;
     if (mode !== settings.themeMode) setMode(settings.themeMode);
-    if (lang !== settings.language) setLang(settings.language);
     if (notifications.push !== settings.pushNotifications) {
       setNotification('push', settings.pushNotifications);
     }
@@ -28,12 +26,10 @@ function AccountSettingsSync() {
       setNotification('news', settings.newsUpdates);
     }
   }, [
-    lang,
     mode,
     notifications.news,
     notifications.push,
     notifications.weather,
-    setLang,
     setMode,
     setNotification,
     settings,

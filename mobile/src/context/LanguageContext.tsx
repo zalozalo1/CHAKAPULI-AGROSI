@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Language } from '@/types';
 import { translations, TranslationKey } from '@/i18n/translations';
 
-const STORAGE_KEY = 'agrosi.language';
+const STORAGE_KEY = 'agrosi.language.v2';
 
 interface LanguageContextValue {
   lang: Language;
