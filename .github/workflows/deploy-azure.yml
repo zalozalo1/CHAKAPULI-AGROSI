@@ -1,0 +1,62 @@
+name: Deploy Azure VM
+
+on:
+  push:
+    branches:
+      - azure
+  workflow_dispatch:
+
+concurrency:
+  group: azure-vm-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package source
+        run: |
+          git archive --format=tar.gz -o agrosi-release.tar.gz HEAD
+
+      - name: Upload source
+        env:
+          AZURE_VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+          AZURE_VM_USER: ${{ secrets.AZURE_VM_USER }}
+          AZURE_VM_SSH_KEY: ${{ secrets.AZURE_VM_SSH_KEY }}
+          AZURE_APP_DIR: ${{ secrets.AZURE_APP_DIR }}
+        run: |
+          set -euo pipefail
+          test -n "$AZURE_VM_HOST"
+          test -n "$AZURE_VM_USER"
+          test -n "$AZURE_VM_SSH_KEY"
+          APP_DIR="${AZURE_APP_DIR:-~/agrosi}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AZURE_VM_SSH_KEY" > ~/.ssh/azure_vm_key
+          chmod 600 ~/.ssh/azure_vm_key
+          ssh-keyscan -H "$AZURE_VM_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/azure_vm_key "$AZURE_VM_USER@$AZURE_VM_HOST" "mkdir -p $APP_DIR"
+          scp -i ~/.ssh/azure_vm_key agrosi-release.tar.gz "$AZURE_VM_USER@$AZURE_VM_HOST:$APP_DIR/agrosi-release.tar.gz"
+
+      - name: Deploy
+        env:
+          AZURE_VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+          AZURE_VM_USER: ${{ secrets.AZURE_VM_USER }}
+          AZURE_VM_SSH_KEY: ${{ secrets.AZURE_VM_SSH_KEY }}
+          AZURE_APP_DIR: ${{ secrets.AZURE_APP_DIR }}
+        run: |
+          set -euo pipefail
+          APP_DIR="${AZURE_APP_DIR:-~/agrosi}"
+          printf '%s\n' "$AZURE_VM_SSH_KEY" > ~/.ssh/azure_vm_key
+          chmod 600 ~/.ssh/azure_vm_key
+          ssh -i ~/.ssh/azure_vm_key "$AZURE_VM_USER@$AZURE_VM_HOST" "
+            set -euo pipefail
+            cd $APP_DIR
+            test -f .env.production
+            tar -xzf agrosi-release.tar.gz
+            docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+            docker compose -f docker-compose.prod.yml --env-file .env.production exec -T backend python -m scripts.seed_content
+            docker compose -f docker-compose.prod.yml --env-file .env.production ps
+          "
