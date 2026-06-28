@@ -1,13 +1,23 @@
 import os
 import asyncio
+import json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agents.executor import run_agent_loop
-from config.config import CHAT_HISTORY_WINDOW, MAIN_AGENT, PLANT_SPECIALIST_AGENT, REGION_AGENT, SESSION_TITLE_MODEL
+from config.config import (
+    CHAT_HISTORY_WINDOW,
+    LOCAL_TIMEZONE,
+    MAIN_AGENT,
+    PLANT_SPECIALIST_AGENT,
+    REGION_AGENT,
+    SESSION_TITLE_MODEL,
+)
 from database.crud import add_message_to_session
-from models.farm import Land
+from models.farm import Harvest, Land
 from models.chat import ChatMessage, ChatSession
 from models.user import User, UserProfile
 from services.chat_memory import build_llm_context_messages
@@ -90,6 +100,102 @@ def load_system_prompt(agent_type: str) -> str:
         return file.read()
 
 
+def _local_now() -> tuple[datetime, str]:
+    try:
+        tz = ZoneInfo(LOCAL_TIMEZONE)
+        return datetime.now(tz), LOCAL_TIMEZONE
+    except ZoneInfoNotFoundError:
+        return datetime.now(timezone.utc), "UTC"
+
+
+def _current_context() -> dict:
+    now, timezone_name = _local_now()
+    return {
+        "timezone": timezone_name,
+        "local_datetime": now.isoformat(timespec="seconds"),
+        "local_date": now.date().isoformat(),
+        "local_time": now.strftime("%H:%M"),
+        "weekday": now.strftime("%A"),
+        "current_year": now.year,
+        "note": "This is the authoritative current date/time for words like today, tomorrow, this week, and this season.",
+    }
+
+
+def _date_iso(value) -> str | None:
+    if not value:
+        return None
+    try:
+        return value.isoformat()
+    except AttributeError:
+        return str(value)
+
+
+def _rounded(value: float | None, digits: int = 4) -> float | None:
+    if value is None:
+        return None
+    return round(float(value), digits)
+
+
+def _compact_text(value: str | None, limit: int = 300) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
+
+
+def _harvest_context(harvest: Harvest, land_lookup: dict[str, Land]) -> dict:
+    land = land_lookup.get(harvest.land_id)
+    item = {
+        "crop_name": harvest.crop_name,
+        "crop_name_ka": harvest.crop_name_ka,
+        "land_name": land.name if land else None,
+        "year": harvest.year,
+        "status": harvest.status,
+        "area_hectares": _rounded(harvest.area_hectares, 3),
+        "planted_date": _date_iso(harvest.planted_date),
+        "expected_harvest_date": _date_iso(harvest.expected_harvest_date),
+        "expected_yield": harvest.expected_yield,
+        "actual_yield": harvest.actual_yield,
+        "notes": _compact_text(harvest.notes),
+    }
+    return {key: value for key, value in item.items() if value not in (None, "", [])}
+
+
+def _land_context(land: Land, harvests: list[Harvest], current_year: int) -> dict:
+    active_crops = [
+        harvest
+        for harvest in harvests
+        if harvest.land_id == land.id
+        and (harvest.status in {"planned", "growing"} or harvest.year >= current_year)
+    ]
+    item = {
+        "name": land.name,
+        "region": land.region_name,
+        "area_hectares": _rounded(land.area_hectares, 3),
+        "latitude": _rounded(land.latitude, 6),
+        "longitude": _rounded(land.longitude, 6),
+        "cadastral_code": land.cadastral_code,
+        "source": land.source,
+        "notes": _compact_text(land.notes),
+        "has_boundary": bool(land.boundary),
+    }
+    if active_crops:
+        item["current_crops"] = [
+            {
+                "crop_name": harvest.crop_name,
+                "crop_name_ka": harvest.crop_name_ka,
+                "year": harvest.year,
+                "status": harvest.status,
+                "planted_date": _date_iso(harvest.planted_date),
+                "expected_harvest_date": _date_iso(harvest.expected_harvest_date),
+            }
+            for harvest in active_crops[:8]
+        ]
+    return {key: value for key, value in item.items() if value not in (None, "", [])}
+
+
 async def build_user_context(db: AsyncSession, user: User) -> dict | None:
     """
     Assembles the personalization context the agents expect. Region/soil are NOT on the user
@@ -102,34 +208,79 @@ async def build_user_context(db: AsyncSession, user: User) -> dict | None:
     lands = list(
         (await db.execute(select(Land).where(Land.user_id == user.id))).scalars().all()
     )
+    harvests = list(
+        (
+            await db.execute(
+                select(Harvest)
+                .where(Harvest.user_id == user.id)
+                .order_by(Harvest.year.desc(), Harvest.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
 
-    context: dict = {"name": user.name}
+    current = _current_context()
+    current_year = current["current_year"]
+    land_lookup = {land.id: land for land in lands}
+    context: dict = {
+        "current": current,
+        "user": {"name": user.name},
+        "land_lookup_instruction": (
+            "For live/current weather, rain, wind, irrigation, spraying, heat, or frost advice, "
+            "use the weather action with the land latitude/longitude from this context when available. "
+            "For soil, pH, texture, recent rainfall history, recent moisture, climate stress, or crop "
+            "suitability on a specific land, use the environment action with land latitude/longitude. "
+            "Do not infer today's weather from regional averages."
+        ),
+    }
     if profile:
         if profile.experience_years is not None:
-            context["experience_years"] = profile.experience_years
+            context["user"]["experience_years"] = profile.experience_years
         if profile.primary_activity:
-            context["primary_activity"] = profile.primary_activity
-        context["preferred_language"] = profile.preferred_language
+            context["user"]["primary_activity"] = profile.primary_activity
+        context["user"]["preferred_language"] = profile.preferred_language
     if lands:
         regions = sorted({land.region_name for land in lands if land.region_name})
         if regions:
             context["regions"] = regions
         context["lands"] = [
-            {"name": land.name, "region": land.region_name, "area_hectares": land.area_hectares}
+            _land_context(land, harvests, current_year)
             for land in lands
         ]
+    if harvests:
+        active_harvests = [
+            harvest
+            for harvest in harvests
+            if harvest.status in {"planned", "growing"} or harvest.year >= current_year
+        ]
+        ordered_harvests: list[Harvest] = []
+        seen: set[str] = set()
+        for harvest in active_harvests + harvests:
+            if harvest.id in seen:
+                continue
+            seen.add(harvest.id)
+            ordered_harvests.append(harvest)
+            if len(ordered_harvests) >= 35:
+                break
+        context["harvests"] = [
+            _harvest_context(harvest, land_lookup) for harvest in ordered_harvests
+        ]
 
-    # Drop the bare {"name": ...} case so callers can treat "no context" as falsy.
-    return context if len(context) > 1 else None
+    # Always return current context so date/time-sensitive questions are grounded.
+    return context
 
 
 def _inject_user_context(system_prompt: str, user_data: dict | None) -> str:
     if not user_data:
         return system_prompt
+    payload = json.dumps(user_data, ensure_ascii=False, indent=2, default=str)
     return (
         f"{system_prompt}\n\n--- USER CONTEXT ---\n"
-        f"User Profile Data: {user_data}\n"
-        f"Tailor your advice precisely to this user's specific context."
+        f"{payload}\n\n"
+        "Tailor your advice precisely to this user's current date/time, lands, coordinates, "
+        "regions, crops, planting dates, harvest dates, and notes. Use the land latitude and "
+        "longitude when requesting live weather or land environment data."
     )
 
 
@@ -221,6 +372,10 @@ async def prepare_chat_turn(
 
     await add_message_to_session(db, session_id, role="user", content=user_message)
     conversation_history = await build_llm_context_messages(db, session_id, raw_window=CHAT_HISTORY_WINDOW)
+    if user_data is None:
+        user_data = {"current": _current_context()}
+    elif "current" not in user_data:
+        user_data = {"current": _current_context(), **user_data}
 
     system_prompt = await asyncio.to_thread(load_system_prompt, agent_type)
     system_prompt = _inject_user_context(system_prompt, user_data)

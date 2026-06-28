@@ -76,6 +76,8 @@ class ActionType(str, Enum):
     QUERY          = "query"          # Agent wants to look up a Georgian region from the DB
     WEB_SEARCH     = "web_search"     # Agent wants live data from the internet
     PRODUCT_SEARCH = "product_search" # Agent wants to search the Agronom product catalog
+    WEATHER        = "weather"        # Agent wants live land-level weather
+    ENVIRONMENT    = "environment"    # Agent wants land-level soil/recent climate context
     TALK           = "talk"           # Agent has enough info and is responding directly
 
 class AgentAction(BaseModel):
@@ -84,12 +86,15 @@ class AgentAction(BaseModel):
 
     action  : What the agent wants to do next.
     region  : Filled when action = "query". The Georgian region name (English or Georgian).
-    query   : Filled when action = "web_search" or "product_search". The search keywords.
+    query   : Filled when action = "web_search", "product_search", "weather", or "environment". The search keywords or land/location name.
+    latitude/longitude: Filled when action = "weather" or "environment" and land coordinates are known.
     content : Filled ONLY when action = "talk". The final Georgian response text.
     """
-    action: ActionType = Field(..., description="'query' for regions, 'web_search' for live info, 'product_search' for Agronom catalog, 'talk' to respond.")
+    action: ActionType = Field(..., description="'query' for regions, 'web_search' for live info, 'product_search' for Agronom catalog, 'weather' for live land weather, 'environment' for soil/recent climate, 'talk' to respond.")
     region: Optional[str] = Field(None, description="When action='query': the Georgian region name.")
-    query:  Optional[str] = Field(None, description="When action='web_search' or action='product_search': search keywords.")
+    query:  Optional[str] = Field(None, description="When action='web_search' or action='product_search': search keywords. When action='weather' or action='environment': land or location name.")
+    latitude: Optional[float] = Field(None, description="When action='weather' or action='environment': land latitude from USER CONTEXT if available.")
+    longitude: Optional[float] = Field(None, description="When action='weather' or action='environment': land longitude from USER CONTEXT if available.")
     content: Optional[str] = Field(None, description="When action='talk': the full response text in natural Georgian language.")
 
 agent_action_format = pydantic_to_openrouter_schema(AgentAction, "AgentAction")

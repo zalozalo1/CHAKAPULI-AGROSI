@@ -13,9 +13,10 @@ import httpx
 AGROSI MCP TOOL SERVER
 What it does: Exposes a set of tools the AI agents can explicitly choose to call.
 Why we did it this way: MCP (Model Context Protocol) lets the agent decide when it needs
-more information rather than blindly injecting data. Three tools are exposed: web search
-(for live agricultural news/advice), region database lookup (for structured regional data
-stored in PostgreSQL), and product search (for the Agronom product catalog).
+more information rather than blindly injecting data. Tools are exposed for web search
+(live agricultural news/advice), weather forecasts, land environment profiles (soil and
+recent climate), region database lookup (structured regional data stored in PostgreSQL),
+and product search (the Agronom product catalog).
 
 Transport: stdio — launched as a subprocess by the MCP client in executor.py.
 """
@@ -218,6 +219,84 @@ async def product_search(keywords: str) -> str:
             )
     except Exception as e:
         return f"Product search error: {str(e)}"
+
+
+@mcp.tool()
+async def get_weather_forecast(
+    latitude: float | None = None,
+    longitude: float | None = None,
+    location: str | None = None,
+    forecast_days: int = 5,
+) -> str:
+    """
+    Fetches live current weather and a short forecast for a Georgian land or location.
+
+    USE CASE: Call when the user asks about today's weather, rain, irrigation, spraying,
+    wind, frost, heat stress, or whether a weather-sensitive farm action is safe.
+
+    PARAMETERS:
+        - latitude / longitude | preferred | Exact land coordinates from USER CONTEXT.
+        - location | optional | Land name, village, municipality, or region. Used for display
+          and as a Georgian geocoding fallback if coordinates are not provided.
+        - forecast_days | default: 5 | Number of forecast days, clamped to 1..7.
+
+    TAGS: [weather, forecast, land, irrigation, spraying, frost, rain]
+    """
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+    from services.weather import fetch_weather_forecast, format_weather_for_llm
+
+    try:
+        payload = await fetch_weather_forecast(
+            latitude=latitude,
+            longitude=longitude,
+            location=location,
+            forecast_days=forecast_days,
+        )
+        return format_weather_for_llm(payload)
+    except Exception as e:
+        return f"Weather lookup error: {str(e)}"
+
+
+@mcp.tool()
+async def get_land_environment_profile(
+    latitude: float,
+    longitude: float,
+    location: str | None = None,
+) -> str:
+    """
+    Fetches recent climate history and soil data for a specific land.
+
+    USE CASE: Call when the user asks about soil pH/texture, recent moisture, recent
+    rainfall history, climate stress, crop suitability, or land-specific growing conditions.
+    Use get_weather_forecast instead for today's live forecast.
+
+    PARAMETERS:
+        - latitude / longitude | required | Exact land coordinates from USER CONTEXT.
+        - location | optional | Land name or location label for display.
+
+    TAGS: [soil, environment, climate-history, land, suitability, moisture]
+    """
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+    from services.land_environment import (
+        fetch_land_environment_profile,
+        format_land_environment_for_llm,
+    )
+
+    try:
+        profile = await fetch_land_environment_profile(
+            latitude=latitude,
+            longitude=longitude,
+            location=location,
+        )
+        return format_land_environment_for_llm(profile)
+    except Exception as e:
+        return f"Land environment lookup error: {str(e)}"
 
 
 if __name__ == "__main__":

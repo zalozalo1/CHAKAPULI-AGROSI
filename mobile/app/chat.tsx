@@ -186,6 +186,8 @@ export default function Chat() {
     if (kind === 'preparing_context') return t('preparingContext');
     if (kind === 'planning') return t('agentPlanning');
     if (kind === 'web_search') return t('searchingWeb');
+    if (kind === 'weather') return t('fieldWeatherTitle');
+    if (kind === 'environment') return t('checkingRegion');
     if (kind === 'query') return t('checkingRegion');
     if (kind === 'product_search') return t('searchingProducts');
     if (kind === 'reviewing_results') return t('readingResults');
@@ -201,6 +203,8 @@ export default function Chat() {
     }
     if (detail === 'regional_data') return t('checkingRegion');
     if (detail === 'web_search_results') return t('searchingWeb');
+    if (detail === 'weather_forecast') return t('fieldWeatherTitle');
+    if (detail === 'land_environment') return t('checkingRegion');
     if (detail === 'product_matches') return t('searchingProducts');
     if (detail === 'diagnosis_report') return t('diagnosisTitle');
     return detail.replace(/_/g, ' ');
@@ -771,15 +775,22 @@ function normalizeCarouselMarkers(text: string) {
     .replace(/<\s*\/?\s*products\s*\/?\s*>/gi, PRODUCT_CAROUSEL_MARKER);
 }
 
+function stripHistoryScaffold(text: string) {
+  const stripped = text.replace(/^\s*\[(?:USER|ASSISTANT|SYSTEM|TOOL)\b[^\]]*\]\s*/i, '').trimStart();
+  return stripped.replace(/^Text:\s*/i, '').trimStart();
+}
+
 function coerceAgentJsonText(text: string) {
-  const trimmed = text.trim();
-  if (!trimmed) return text;
+  const original = text.trim();
+  const trimmed = stripHistoryScaffold(original);
+  const strippedScaffold = trimmed !== original;
+  if (!trimmed) return '';
 
   let candidate = trimmed;
   const fence = candidate.match(/^```\s*(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fence) candidate = fence[1].trim();
   if (candidate.toLowerCase().startsWith('json')) candidate = candidate.slice(4).trim();
-  if (!candidate.startsWith('{')) return text;
+  if (!candidate.startsWith('{')) return strippedScaffold ? trimmed : text;
 
   try {
     const parsed = JSON.parse(candidate);
@@ -791,9 +802,9 @@ function coerceAgentJsonText(text: string) {
     }
     if ('action' in obj || 'content' in obj) return '';
   } catch {
-    return text;
+    return strippedScaffold ? trimmed : text;
   }
-  return text;
+  return strippedScaffold ? trimmed : text;
 }
 
 function splitAssistantText(text: string) {

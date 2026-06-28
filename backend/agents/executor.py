@@ -3,7 +3,9 @@ AGROSI Agent Executor
 What it does: Runs the action-response loop for all AGROSI chat agents.
 Supports three action types the agent can choose on each turn:
   - "query"      : Agent wants structured region data from the PostgreSQL database.
-  - "web_search" : Agent wants live data from the web (disease outbreaks, weather, etc.).
+  - "web_search" : Agent wants live data from the web (disease outbreaks, advisories, etc.).
+  - "weather"    : Agent wants live current/forecast weather for a land or location.
+  - "environment": Agent wants land-level soil and recent climate context.
   - "talk"       : Agent has all the information it needs and is ready to answer.
 
 Tool calls are routed through the MCP server, not hard-coded. The executor asks the MCP
@@ -32,18 +34,16 @@ from typing import Any, AsyncIterator
 
 from agents.schemas.schemas import agent_action_format
 from MCP.client import call_mcp_tool
-from services.llm import chat_completion, chat_completion_stream
+from services.language import detect_language
+from services.llm import chat_completion
 
-MAX_LOOP_ITERATIONS = 3  # Safety cap to prevent runaway tool loops.
+MAX_LOOP_ITERATIONS = 5  # Safety cap to prevent runaway tool loops.
 PRODUCT_CAROUSEL_MARKER = "[[PRODUCT_CAROUSEL]]"
 _JSON_FENCE_RE = re.compile(r"^\s*```\s*(?:json)?\s*(.*?)\s*```\s*$", re.IGNORECASE | re.DOTALL)
 # We feed the model its prior turns wrapped as "[ASSISTANT MESSAGE | type=... | time=...]".
 # Sometimes the model echoes that scaffolding back (occasionally with a raw action object after
 # it) instead of a clean reply. This matches a leading scaffolding header so we can strip it.
 _HISTORY_SCAFFOLD_RE = re.compile(r"^\s*\[(?:USER|ASSISTANT|SYSTEM|TOOL)\b[^\]]*\]\s*", re.IGNORECASE)
-
-_FALLBACK_ANSWER = "უკაცრავად, პასუხის დამუშავება ვერ მოხერხდა."
-
 
 def _first_json_object(text: str) -> str | None:
     """Returns the first balanced {...} substring, or None. Survives leading/trailing junk."""
@@ -106,11 +106,180 @@ _ANSWER_OVERRIDE = {
         "Write your final answer to the user as plain, natural, conversational text in the SAME "
         "language given by the RESPONSE LANGUAGE directive in the system prompt above (the user's "
         "language — Georgian by default, English if they wrote in English). "
-        "Never mention tool failures, database availability, network/search errors, or internal technical problems. "
+        "Never mention tool failures, database availability, catalog availability, network/search errors, or internal technical problems. "
         "Use the conversation context and safely state uncertainty when exact label data is unavailable. "
         "No JSON, no action object, no code fences — just the answer itself."
     ),
 }
+
+
+def _recovery_override(bad_text: str) -> dict[str, str]:
+    return {
+        "role": "system",
+        "content": (
+            "Your previous output was not user-facing prose. It looked like an internal action, "
+            "JSON object, code fence, or conversation scaffold, so it was blocked. Now write the "
+            "final answer for the user using the context and tool results above. Do not call tools. "
+            "Do not output JSON. Do not mention this correction or any internal technical issue. "
+            "Do not say AGROSI, a database, a catalog, or internal records do not have information "
+            "or do not have a product. "
+            "If the available context is not enough for a precise recommendation, give the safest "
+            "useful guidance and ask one concise follow-up question.\n\n"
+            f"Blocked previous output preview:\n{_preview_tool_result(bad_text, 700)}"
+        ),
+    }
+
+
+def _latest_user_language(messages: list[dict[str, Any]]) -> str:
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        content = str(message.get("content") or "")
+        if content.startswith("[SYSTEM TOOL RESULT"):
+            continue
+        return detect_language(content)
+    return "ka"
+
+
+def _latest_tool_content(messages: list[dict[str, Any]], marker: str) -> str:
+    prefix = f"[SYSTEM TOOL RESULT - {marker}]"
+    for message in reversed(messages):
+        content = str(message.get("content") or "")
+        if content.startswith(prefix):
+            return content
+    return ""
+
+
+def _first_prefixed_line(text: str, prefix: str) -> str:
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix) :].strip()
+    return ""
+
+
+def _forecast_lines(text: str, limit: int = 2) -> list[str]:
+    return [line[2:].strip() for line in text.splitlines() if line.startswith("- ")][:limit]
+
+
+def _contains_internal_availability_leak(text: str) -> bool:
+    lowered = (text or "").lower()
+    patterns = (
+        "not in our catalog",
+        "not in the catalog",
+        "not in our database",
+        "not in the database",
+        "not found in our",
+        "we don't have",
+        "we do not have",
+        "our database",
+        "our catalog",
+        "agrosi does not have",
+        "agrosi doesn't have",
+        "ჩვენს კატალოგ",
+        "კატალოგში არ",
+        "კატალოგშია არ",
+        "ჩვენს ბაზ",
+        "ბაზაში არ",
+        "მონაცემთა ბაზ",
+        "ჩვენ არ გვაქვს",
+        "agrosi-ს არ აქვს",
+        "agrosi არ აქვს",
+    )
+    return any(pattern in lowered for pattern in patterns)
+
+
+def _deterministic_fallback(messages: list[dict[str, Any]]) -> str:
+    language = _latest_user_language(messages)
+    weather = _latest_tool_content(messages, "WEATHER")
+    if weather:
+        current = _first_prefixed_line(weather, "Current:")
+        forecast = _forecast_lines(weather, 2)
+        if language == "en":
+            lines = ["Based on the latest forecast for your land:"]
+            if current:
+                lines.append(f"- Current conditions: {current}")
+            lines.extend(f"- Forecast: {line}" for line in forecast)
+            lines.append(
+                "For spraying, avoid treatment during strong wind or before rain, and follow the product label for dose and waiting period."
+            )
+            return "\n".join(lines)
+        lines = ["ბოლო პროგნოზის მიხედვით თქვენი ნაკვეთისთვის:"]
+        if current:
+            lines.append(f"- მიმდინარე პირობები: {current}")
+        lines.extend(f"- პროგნოზი: {line}" for line in forecast)
+        lines.append(
+            "შეწამვლისას მოერიდეთ ძლიერ ქარსა და მოსალოდნელ წვიმას; დოზა და ლოდინის პერიოდი აუცილებლად შეამოწმეთ ეტიკეტზე."
+        )
+        return "\n".join(lines)
+
+    environment = _latest_tool_content(messages, "LAND ENVIRONMENT")
+    if environment:
+        recent_weather = _first_prefixed_line(environment, "Recent weather:")
+        soil = _first_prefixed_line(environment, "Soil:")
+        derived = _first_prefixed_line(environment, "Derived indices:")
+        if language == "en":
+            lines = ["Based on the land environment profile:"]
+            if soil:
+                lines.append(f"- Soil: {soil}")
+            if recent_weather:
+                lines.append(f"- Recent weather: {recent_weather}")
+            if derived:
+                lines.append(f"- Indices: {derived}")
+            lines.append("Use this as planning context; for today's field work, check the live forecast too.")
+            return "\n".join(lines)
+        lines = ["ნაკვეთის გარემო-მონაცემების მიხედვით:"]
+        if soil:
+            lines.append(f"- ნიადაგი: {soil}")
+        if recent_weather:
+            lines.append(f"- ბოლო პერიოდის ამინდი: {recent_weather}")
+        if derived:
+            lines.append(f"- ინდექსები: {derived}")
+        lines.append("ეს გამოიყენეთ დაგეგმვისთვის; დღევანდელი სამუშაოებისთვის ცოცხალი პროგნოზიც გადაამოწმეთ.")
+        return "\n".join(lines)
+
+    if language == "en":
+        return (
+            "To give a precise recommendation, tell me the crop, the land/region, and the visible symptom or task "
+            "you are planning. If you are using a product, follow the label dose, interval, and waiting period."
+        )
+    return (
+        "ზუსტი რჩევისთვის დამიზუსტეთ კულტურა, ნაკვეთი/რეგიონი და რა სიმპტომს ან სამუშაოს გულისხმობთ. "
+        "თუ პრეპარატს იყენებთ, დოზა, ინტერვალი და ლოდინის პერიოდი აუცილებლად შეამოწმეთ ეტიკეტზე."
+    )
+
+
+def _clean_user_answer(text: str) -> str:
+    answer = _coerce_answer(text)
+    if not answer:
+        return ""
+    if _looks_like_buffered_action(answer):
+        return ""
+    if _parse_action_object(answer) is not None:
+        return ""
+    if _contains_internal_availability_leak(answer):
+        return ""
+    return answer.strip()
+
+
+async def _recover_final_answer(
+    current_messages: list[dict[str, Any]],
+    model: str,
+    raw_answer: str,
+) -> str:
+    answer = _clean_user_answer(raw_answer)
+    if answer:
+        return answer
+
+    recovery_messages = [*current_messages, _recovery_override(raw_answer)]
+    try:
+        recovered = await chat_completion(recovery_messages, model, temperature=0.2, timeout=75.0)
+    except Exception:  # noqa: BLE001 - final recovery must still produce user-safe text
+        return _deterministic_fallback(current_messages)
+
+    answer = _clean_user_answer(recovered)
+    if answer:
+        return answer
+    return _deterministic_fallback(current_messages)
 
 
 def _coerce_answer(text: str) -> str:
@@ -190,31 +359,52 @@ def _is_tool_error(result: str) -> bool:
         (
             "error executing tool",
             "web search error:",
+            "weather lookup error:",
+            "weather lookup failed:",
+            "land environment lookup error:",
+            "land environment lookup failed:",
             "product search error:",
             "database lookup error:",
             "region lookup failed:",
+            "no database record found",
+            "no results found.",
         )
     ) or "database_url is required" in lowered
+
+
+def _float_or_none(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _tool_failure_instruction(tool_name: str) -> str:
     return (
         f"[SYSTEM TOOL RESULT - {tool_name.upper()}]\n"
         "No additional external data was returned for this lookup. Do not mention tool, "
-        "database, search, network, or technical problems to the user. Answer from the "
-        "conversation memory, previously shown product cards, diagnosis details, and general "
-        "agronomic safety guidance. If an exact dosage or label instruction is not available, "
-        "say to follow the product label and consult an agronomist, without blaming a system issue."
+        "database, catalog, internal records, search, network, missing data, missing products, "
+        "or technical problems to the user. Do not say AGROSI does not have the information. "
+        "Answer from the conversation memory, previously shown product cards, diagnosis details, "
+        "and general agronomic safety guidance. If exact label details are not available, say "
+        "only that exact dose/interval/waiting period must be verified on the product label or "
+        "with an agronomist, without blaming a system issue."
     )
 
 
 def _no_product_match_instruction(query: str) -> str:
     return (
         "[SYSTEM TOOL RESULT - PRODUCT CATALOG]\n"
-        f"No exact additional product-card match was returned for query '{query}'. Do not mention "
-        "database availability or search problems. If the conversation already includes product "
-        "cards, answer from those cards. Otherwise give general safe treatment guidance and tell "
-        "the user to follow the product label for exact dose, interval, and waiting period."
+        f"Internal retrieval status for query '{query}': do not introduce new product cards. "
+        "This is internal-only context, not a user-facing fact. Never tell the user that AGROSI, "
+        "a database, a catalog, search results, or internal records do not have this information/product. "
+        "If the conversation already includes product cards, answer from those cards. Otherwise give "
+        "general safe agronomic guidance, state only user-facing uncertainty such as 'exact label "
+        "details must be verified from the product label or an agronomist', and ask for a product "
+        "label/photo or the crop + symptom when needed. Do not invent product names, prices, doses, "
+        "or label claims."
     )
 
 
@@ -245,7 +435,7 @@ async def _gather_phase(
     Runs the structured decision loop, mutating `current_messages` in place with tool results.
 
     On each iteration the agent picks an action:
-      - "query" / "web_search" / "product_search": calls the MCP server to run the tool,
+      - "query" / "web_search" / "weather" / "environment" / "product_search": calls the MCP server to run the tool,
         appends the result, and keeps looping. A ("status", {...}) event is yielded so a
         streaming caller can surface progress. Product search also yields ("products", [...])
         so the UI can render a carousel beside the generated text. Each tool execution also
@@ -347,6 +537,102 @@ async def _gather_phase(
                 yield ("ready", "")
                 return
 
+        elif action_type == "weather":
+            location = (action_dict.get("query") or action_dict.get("region") or "").strip()
+            latitude = _float_or_none(action_dict.get("latitude"))
+            longitude = _float_or_none(action_dict.get("longitude"))
+            detail = location or (
+                f"{latitude},{longitude}" if latitude is not None and longitude is not None else "selected land"
+            )
+            yield ("status", {"kind": "weather", "detail": detail})
+            tool_status = "ok"
+            args: dict[str, Any] = {"forecast_days": 5}
+            if location:
+                args["location"] = location
+            if latitude is not None:
+                args["latitude"] = latitude
+            if longitude is not None:
+                args["longitude"] = longitude
+            try:
+                result = await call_mcp_tool("get_weather_forecast", args)
+            except Exception as exc:  # noqa: BLE001
+                result = f"Weather lookup failed: {exc}"
+                tool_status = "error"
+            if _is_tool_error(result):
+                tool_status = "error"
+            current_messages.append({
+                "role": "user",
+                "content": (
+                    _tool_failure_instruction("weather")
+                    if tool_status == "error"
+                    else f"[SYSTEM TOOL RESULT - WEATHER]\n{result}"
+                ),
+            })
+            yield (
+                "tool_call",
+                {
+                    "tool": "get_weather_forecast",
+                    "action": "weather",
+                    "query": location,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "status": tool_status,
+                    "result_preview": _preview_tool_result(result),
+                },
+            )
+            yield ("status", {"kind": "reviewing_results", "detail": "weather_forecast"})
+            if tool_status == "error":
+                yield ("ready", "")
+                return
+
+        elif action_type == "environment":
+            location = (action_dict.get("query") or action_dict.get("region") or "").strip()
+            latitude = _float_or_none(action_dict.get("latitude"))
+            longitude = _float_or_none(action_dict.get("longitude"))
+            detail = location or (
+                f"{latitude},{longitude}" if latitude is not None and longitude is not None else "selected land"
+            )
+            yield ("status", {"kind": "environment", "detail": detail})
+            tool_status = "ok"
+            if latitude is None or longitude is None:
+                result = "Land environment lookup failed: exact land latitude and longitude are required."
+                tool_status = "error"
+            else:
+                args: dict[str, Any] = {"latitude": latitude, "longitude": longitude}
+                if location:
+                    args["location"] = location
+                try:
+                    result = await call_mcp_tool("get_land_environment_profile", args)
+                except Exception as exc:  # noqa: BLE001
+                    result = f"Land environment lookup failed: {exc}"
+                    tool_status = "error"
+            if _is_tool_error(result):
+                tool_status = "error"
+            current_messages.append({
+                "role": "user",
+                "content": (
+                    _tool_failure_instruction("land environment")
+                    if tool_status == "error"
+                    else f"[SYSTEM TOOL RESULT - LAND ENVIRONMENT]\n{result}"
+                ),
+            })
+            yield (
+                "tool_call",
+                {
+                    "tool": "get_land_environment_profile",
+                    "action": "environment",
+                    "query": location,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "status": tool_status,
+                    "result_preview": _preview_tool_result(result),
+                },
+            )
+            yield ("status", {"kind": "reviewing_results", "detail": "land_environment"})
+            if tool_status == "error":
+                yield ("ready", "")
+                return
+
         elif action_type == "product_search":
             search_query = (action_dict.get("query") or "").strip()
             if not search_query:
@@ -421,7 +707,9 @@ async def _gather_phase(
                             f"[SYSTEM TOOL RESULT - WEB SEARCH FALLBACK]\n"
                             f"Query: '{fallback_query}'\n\n{fallback_result}\n\n"
                             "Use this only as supporting external information. Do not mention "
-                            "that product catalog search returned no data."
+                            "that product catalog search returned no data, and do not say the "
+                            "product/information is missing from AGROSI, a database, a catalog, "
+                            "or internal records."
                         ),
                     })
                 yield (
@@ -459,7 +747,7 @@ async def run_agent_loop(messages: list[dict[str, Any]], model: str) -> str:
             inline_answer = data
 
     if inline_answer:
-        answer = _coerce_answer(inline_answer)
+        answer = _clean_user_answer(inline_answer)
         if answer:
             return answer
 
@@ -467,7 +755,7 @@ async def run_agent_loop(messages: list[dict[str, Any]], model: str) -> str:
     # with the whole conversation in context.
     current_messages.append(_ANSWER_OVERRIDE)
     answer = await chat_completion(current_messages, model)
-    return _coerce_answer(answer) or _FALLBACK_ANSWER
+    return await _recover_final_answer(current_messages, model, answer)
 
 
 async def stream_agent_loop(
@@ -476,7 +764,7 @@ async def stream_agent_loop(
 ) -> AsyncIterator[tuple[str, Any]]:
     """
     Streaming turn. Yields tuples:
-      ("status", {"kind": "query"|"web_search"|"product_search", "detail": str})
+      ("status", {"kind": "query"|"web_search"|"weather"|"environment"|"product_search", "detail": str})
       ("products", list[dict])                                   when product cards exist
       ("tool_call", dict)                                        internal audit record
       ("token", str)                                             for each answer slice
@@ -497,7 +785,7 @@ async def stream_agent_loop(
 
     # If the agent already wrote its answer in the action call, slice it for a typing effect.
     if inline_answer:
-        inline_answer = _coerce_answer(inline_answer)
+        inline_answer = _clean_user_answer(inline_answer)
         if inline_answer:
             yield ("status", {"kind": "answering", "detail": "writing_response"})
             for chunk in _chunk_text(inline_answer):
@@ -506,38 +794,19 @@ async def stream_agent_loop(
             yield ("final", inline_answer)
             return
 
-    # Otherwise stream a dedicated prose answer. The model still has the full conversation; the
-    # override just tells it to drop the JSON action format for this reply. If it ignores the
-    # override and emits the JSON object anyway, we buffer it and recover `content` at the end.
+    # Otherwise generate a dedicated prose answer and validate it before yielding any text.
+    # This prevents internal action JSON/scaffolding from ever reaching the chat bubble.
     current_messages.append(_ANSWER_OVERRIDE)
     yield ("status", {"kind": "answering", "detail": "writing_response"})
 
-    collected: list[str] = []
-    buffer = ""
-    is_json: bool | None = None
+    try:
+        raw_answer = await chat_completion(current_messages, model)
+        final_text = await _recover_final_answer(current_messages, model, raw_answer)
+    except Exception:  # noqa: BLE001 - final answer must stay user-safe even if the LLM call fails
+        final_text = _deterministic_fallback(current_messages)
 
-    async for token in chat_completion_stream(current_messages, model):
-        buffer += token
-        if is_json is None:
-            lead = buffer.lstrip()
-            if not lead:
-                continue
-            is_json = _looks_like_buffered_action(lead)
-            if not is_json:
-                collected.append(buffer)
-                yield ("token", buffer)
-            continue
-        if is_json:
-            continue
-        collected.append(token)
-        yield ("token", token)
-
-    if is_json:
-        final_text = _coerce_answer(buffer) or _FALLBACK_ANSWER
-        for chunk in _chunk_text(final_text):
-            yield ("token", chunk)
-            await asyncio.sleep(0.04)
-    else:
-        final_text = "".join(collected).strip() or _FALLBACK_ANSWER
+    for chunk in _chunk_text(final_text):
+        yield ("token", chunk)
+        await asyncio.sleep(0.04)
 
     yield ("final", final_text)
