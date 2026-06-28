@@ -4,10 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { ProductCard } from './ProductCard';
 import { ThemedText } from './Themed';
 import { useTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import type { ProductCard as ProductCardType } from '@/types';
 
 export function ProductCarousel({ products }: { products?: ProductCardType[] }) {
   const { theme } = useTheme();
+  const { t } = useLanguage();
   if (!products?.length) return null;
 
   return (
@@ -15,7 +17,7 @@ export function ProductCarousel({ products }: { products?: ProductCardType[] }) 
       <View style={styles.header}>
         <Ionicons name="cart-outline" size={16} color={theme.colors.primary} />
         <ThemedText variant="label" color={theme.colors.primary}>
-          Recommended Products
+          {t('recommendedProducts')}
         </ThemedText>
       </View>
       <ScrollView

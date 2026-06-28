@@ -67,7 +67,7 @@ class UserProfile(Base):
     primary_activity: Mapped[str | None] = mapped_column(String(80), nullable=True)
     current_location: Mapped[str | None] = mapped_column(String(160), nullable=True)
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
-    preferred_language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    preferred_language: Mapped[str] = mapped_column(String(8), nullable=False, default="ka")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
@@ -85,7 +85,7 @@ class UserSettings(Base):
     weather_alerts: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     news_updates: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     theme_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="light")
-    language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    language: Mapped[str] = mapped_column(String(8), nullable=False, default="ka")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

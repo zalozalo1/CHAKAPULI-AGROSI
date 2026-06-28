@@ -68,7 +68,7 @@ export default function Register() {
           label={t("fullName")}
           value={name}
           onChangeText={setName}
-          placeholder="Giorgi Beridze"
+          placeholder={t("fullNamePlaceholder")}
           autoCapitalize="words"
           icon="person-outline"
           error={errors.name}

@@ -59,7 +59,7 @@ async def create_user_with_defaults(
     name: str,
     email: str,
     password_hash: str,
-    preferred_language: str = "en",
+    preferred_language: str = "ka",
 ) -> User:
     user = User(
         name=name.strip(),
@@ -82,7 +82,7 @@ async def update_unverified_user(
     *,
     name: str,
     password_hash: str,
-    preferred_language: str = "en",
+    preferred_language: str = "ka",
 ) -> User:
     loaded = await get_user_by_id(db, user.id)
     if not loaded:

@@ -51,7 +51,9 @@ export default function ResetPassword() {
           {t('forgotTitle')}
         </ThemedText>
         <ThemedText variant="body" color={theme.colors.textMuted} style={styles.subtitle}>
-          Enter a new password for {params.email ?? 'your account'}.
+          {params.email
+            ? `${t('resetPasswordSubtitle')} ${params.email}.`
+            : t('resetPasswordSubtitleNoEmail')}
         </ThemedText>
 
         <Input
