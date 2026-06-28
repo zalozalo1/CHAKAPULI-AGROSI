@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-declare const process: { env?: Record<string, string | undefined> } | undefined;
+declare const process: { env: Record<string, string | undefined> };
 
 type ExpoConstantsWithHost = typeof Constants & {
   manifest?: { debuggerHost?: string };
@@ -9,7 +9,7 @@ type ExpoConstantsWithHost = typeof Constants & {
 };
 
 function getEnvApiUrl() {
-  return typeof process !== 'undefined' ? process.env?.EXPO_PUBLIC_API_URL : undefined;
+  return process.env.EXPO_PUBLIC_API_URL;
 }
 
 function getExpoDevHost() {
