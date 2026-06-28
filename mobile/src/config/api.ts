@@ -2,6 +2,9 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 declare const process: { env: Record<string, string | undefined> };
+declare const __DEV__: boolean;
+
+const PRODUCTION_API_BASE_URL = 'http://20.61.122.250';
 
 type ExpoConstantsWithHost = typeof Constants & {
   manifest?: { debuggerHost?: string };
@@ -24,6 +27,8 @@ function getExpoDevHost() {
 }
 
 function getDefaultApiUrl() {
+  if (!__DEV__) return PRODUCTION_API_BASE_URL;
+
   const expoHost = getExpoDevHost();
   if (expoHost) return `http://${expoHost}:8000`;
   if (Platform.OS === 'android') return 'http://10.0.2.2:8000';
