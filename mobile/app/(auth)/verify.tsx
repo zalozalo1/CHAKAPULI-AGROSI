@@ -37,11 +37,33 @@ export default function Verify() {
   }, [seconds]);
 
   const handleChange = (text: string, index: number) => {
-    const value = text.replace(/[^0-9]/g, '').slice(-1);
+    const value = text.replace(/[^0-9]/g, '');
+
+    if (value.length > 1) {
+      const next = [...digits];
+      const startIndex = value.length >= CODE_LENGTH ? 0 : index;
+      const pastedDigits = value.slice(0, CODE_LENGTH - startIndex).split('');
+
+      pastedDigits.forEach((digit, offset) => {
+        next[startIndex + offset] = digit;
+      });
+
+      setDigits(next);
+
+      const firstEmptyIndex = next.findIndex((digit) => !digit);
+      if (firstEmptyIndex >= 0) {
+        inputs.current[firstEmptyIndex]?.focus();
+      } else {
+        inputs.current[CODE_LENGTH - 1]?.blur();
+      }
+      return;
+    }
+
+    const digit = value.slice(-1);
     const next = [...digits];
-    next[index] = value;
+    next[index] = digit;
     setDigits(next);
-    if (value && index < CODE_LENGTH - 1) {
+    if (digit && index < CODE_LENGTH - 1) {
       inputs.current[index + 1]?.focus();
     }
   };
@@ -118,7 +140,8 @@ export default function Verify() {
             onChangeText={(text) => handleChange(text, index)}
             onKeyPress={({ nativeEvent }) => handleKeyPress(nativeEvent.key, index)}
             keyboardType="number-pad"
-            maxLength={1}
+            textContentType="oneTimeCode"
+            autoComplete="one-time-code"
             style={[
               styles.codeBox,
               {
