@@ -57,9 +57,55 @@ async def lookup_cadastral_parcel(cadastral_code: str) -> CadastralParcel | None
     return await asyncio.to_thread(_lookup_cadastral_parcel_sync, code)
 
 
+async def lookup_cadastral_parcel_at_point(longitude: float, latitude: float) -> CadastralParcel | None:
+    """Best-effort maps.gov.ge reverse lookup for the parcel under a point."""
+    import asyncio
+
+    if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
+        return None
+
+    return await asyncio.to_thread(_lookup_cadastral_parcel_at_point_sync, longitude, latitude)
+
+
 def _lookup_cadastral_parcel_sync(cadastral_code: str) -> CadastralParcel | None:
+    data = _search_maps(f"{cadastral_code}")
+    if not data or not data.get("status"):
+        return None
+
+    results = data.get("result")
+    if not isinstance(results, list) or not results:
+        return None
+
+    result = _select_parcel_result(results, cadastral_code)
+    if not result:
+        return None
+
+    return _parcel_from_result(result, cadastral_code)
+
+
+def _lookup_cadastral_parcel_at_point_sync(longitude: float, latitude: float) -> CadastralParcel | None:
+    data = _search_maps(f"{longitude:.14f},{latitude:.14f}")
+    if not data or not data.get("status"):
+        return None
+
+    results = data.get("result")
+    if not isinstance(results, list) or not results:
+        return None
+
+    result = _select_point_parcel_result(results)
+    if not result:
+        return None
+
+    cadastral_code = _extract_cadastral_code(result)
+    if not cadastral_code:
+        return None
+
+    return _parcel_from_result(result, cadastral_code)
+
+
+def _search_maps(keyword: str) -> dict | None:
     payload = urllib.parse.urlencode(
-        {"keyword": cadastral_code, "keyword_description": ""}
+        {"keyword": keyword, "keyword_description": ""}
     ).encode("utf-8")
     request = urllib.request.Request(
         f"{MAPS_BASE_URL}/search",
@@ -73,21 +119,12 @@ def _lookup_cadastral_parcel_sync(cadastral_code: str) -> CadastralParcel | None
 
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
-            data = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
     except Exception:
         return None
 
-    if not data.get("status"):
-        return None
 
-    results = data.get("result")
-    if not isinstance(results, list) or not results:
-        return None
-
-    result = _select_parcel_result(results, cadastral_code)
-    if not result:
-        return None
-
+def _parcel_from_result(result: dict, cadastral_code: str) -> CadastralParcel:
     details = result.get("details") if isinstance(result.get("details"), dict) else {}
     parcel_detail = _load_parcel_detail(details.get("info_link"))
     geometry_link = details.get("geometry_link")
@@ -121,6 +158,34 @@ def _lookup_cadastral_parcel_sync(cadastral_code: str) -> CadastralParcel | None
     )
 
 
+def _select_point_parcel_result(results: list[dict]) -> dict | None:
+    def score(result: dict) -> tuple[int, float]:
+        haystack = " ".join(
+            str(result.get(key) or "")
+            for key in ("name", "descript", "resulttext", "resultlink", "shape_wkt")
+        )
+        details = result.get("details") if isinstance(result.get("details"), dict) else {}
+        haystack += " " + " ".join(str(value or "") for value in details.values())
+        value = 0
+        if _extract_cadastral_code(result):
+            value += 100
+        if "lr_parcels" in haystack.lower() or "parcel" in haystack.lower():
+            value += 40
+        if result.get("sdo_gtype") in ("2003", 2003):
+            value += 20
+        if str(result.get("dist") or "") == "0":
+            value += 10
+        try:
+            distance = float(result.get("dist") or result.get("distance") or 999999)
+        except (TypeError, ValueError):
+            distance = 999999
+        return value, -distance
+
+    scored = sorted(((score(result), result) for result in results), key=lambda item: item[0], reverse=True)
+    best_score, best_result = scored[0]
+    return best_result if best_score[0] > 0 else None
+
+
 def _select_parcel_result(results: list[dict], cadastral_code: str) -> dict | None:
     compact_code = cadastral_code.replace(".", "")
 
@@ -147,6 +212,21 @@ def _select_parcel_result(results: list[dict], cadastral_code: str) -> dict | No
     scored = sorted(((score(result), result) for result in results), key=lambda item: item[0], reverse=True)
     best_score, best_result = scored[0]
     return best_result if best_score > 0 else None
+
+
+def _extract_cadastral_code(result: dict) -> str | None:
+    parts = [
+        str(result.get(key) or "")
+        for key in ("name", "descript", "resulttext", "resultlink", "shape_wkt")
+    ]
+    details = result.get("details") if isinstance(result.get("details"), dict) else {}
+    parts.extend(str(value or "") for value in details.values())
+    text = " ".join(parts)
+    for match in re.finditer(r"\d{2}(?:\.\d{2}){1,2}(?:\.\d{3}){0,2}", text):
+        code = normalize_cadastral_code(match.group(0))
+        if is_valid_cadastral_code(code):
+            return code
+    return None
 
 
 def _load_geometry_points(geometry_link: str) -> list[tuple[float, float]]:
